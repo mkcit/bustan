@@ -12,7 +12,7 @@ const wav = (() => { const n = 800, b = Buffer.alloc(44 + n, 128); b.write('RIFF
 let selfSeen = 0, sound = true, asked = new Set();
 const start = async (dir, extra = {}) => {
   const c = await chromium.launchPersistentContext(dir, { executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, reducedMotion: 'reduce', args: ['--no-sandbox', '--autoplay-policy=user-gesture-required'], ...extra });
-  await c.route(/islamic\.network|everyayah/, (r) => { asked.add(r.request().url()); return sound ? r.fulfill({ body: wav, contentType: 'audio/mpeg', headers: { 'Access-Control-Allow-Origin': '*' } }) : r.abort(); });
+  await c.route(/islamic\.network|everyayah/, (r) => { if (/everyayah/.test(r.request().url())) asked.add(r.request().url()); if (sound === 'direct' && /everyayah/.test(r.request().url())) return r.abort(); return sound ? r.fulfill({ body: wav, contentType: 'audio/mpeg', headers: { 'Access-Control-Allow-Origin': '*' } }) : r.abort(); });
   const p = c.pages()[0] ?? await c.newPage();
   p.setDefaultTimeout(8000);
   p.on('pageerror', (e) => errors.push(e.message));
@@ -28,7 +28,7 @@ const snap = async (p, n) => {
     const out = [];
     if (document.documentElement.scrollWidth > innerWidth) out.push('تمرير أفقي');
     if (document.querySelector('.sess,.home')) {
-      const r = [...document.querySelectorAll('.acts button,.grades button,.kinds button,.mood button,.round')].map((b) => [b.innerText.trim(), b.getBoundingClientRect()]);
+      const r = [...document.querySelectorAll('.acts button,.repeat button,.grades button,.kinds button,.mood button,.round,.small-round')].map((b) => [b.innerText.trim(), b.getBoundingClientRect()]);
       for (const [t, x] of r) if (x.bottom > innerHeight + 1 || x.top < 0 || x.left < -1 || x.right > innerWidth + 1) out.push(`خارج الشاشة: ${t}`);
       for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) { const a = r[i][1], b = r[j][1]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(`تداخل: ${r[i][0]} / ${r[j][0]}`); }
       const v = document.querySelector('.verse'); if (v && v.clientHeight < 110) out.push(`النص ضيق: ${v.clientHeight}`);
@@ -57,7 +57,8 @@ const run = async (p, tag, grade = /^متقن/) => {
     let hit = false;
     for (const n of [grade, /^قراءة صحيحة/, 'سمّع', 'سمّعي', 'صحيحة', 'التالي', 'اسمع', 'اسمعي', 'قرأتها له']) {
       const b = btn(p, typeof n === 'string' ? new RegExp(`^${n}$`) : n).first();
-      if (await has(b) && await b.isEnabled()) { await b.click(); hit = true; break; }
+      // الشاشة قد تنتقل بين الفحص واللمس، فنعيد المحاولة من أول الحلقة
+      if (await has(b) && await b.isEnabled({ timeout: 500 }).catch(() => false)) { await b.click({ timeout: 1500 }).catch(() => undefined); hit = true; break; }
     }
     await p.waitForTimeout(hit ? 15 : 60);
   }
@@ -119,6 +120,52 @@ await snap(p, 'close-praise');
 await btn(p, 'انتهينا').click();
 console.log('خطأ بلمستين، وتقدير بلمسة، ونكتفي بلمسة');
 
+// تكرار آيات مختارة: يُعدّ ما شُغّل فعلًا وبأي ترتيب
+/** كل تشغيل حقيقي يبدأ من ملف محفوظ. الصمت الذي يفتح الصوت على آيفون لا يُحسب. */
+const watch = (p) => p.evaluate(() => { window.__n = 0; if (window.__w) return; window.__w = true; const f = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this.src.startsWith('blob:')) window.__n++; return f.call(this); }; });
+const plays = (p) => p.evaluate(() => window.__n);
+await btn(p, 'ولي الأمر').click();
+await btn(p, 'استماع وتكرار').click();
+await btn(p, 'كل السور').click(); await snap(p, 'listen-pick');
+await btn(p, 'الفلق').click();
+await watch(p);
+const ayah = (n) => p.locator('.quran [role=button]').nth(n);
+await ayah(3).click(); await ayah(1).click();
+await p.getByText('3 مرات').waitFor();
+await btn(p, 'زيادة المرات').click();
+await snap(p, 'repeat-young');
+await btn(p, 'كرّري').click();
+await p.getByText('المرة 2 من 4').waitFor();
+await snap(p, 'repeat-young-on');
+await btn(p, 'كرّري').waitFor();
+assert.equal(await plays(p), 8, 'آيتان × 4 مرات');
+await ayah(1).click(); await ayah(3).click();
+assert.equal(await p.locator('.repeat').count(), 0, 'اللمس مرة ثانية يلغي الاختيار');
+await ayah(0).focus(); await p.keyboard.press('Enter');
+await btn(p, 'كرّري').click(); await p.getByText('المرة 1 من 4').waitFor(); await btn(p, 'أوقف').click();
+await p.waitForTimeout(900);
+assert.ok((await plays(p)) <= 9, 'الإيقاف يوقف التكرار');
+// المصدر الأول منقطع: يُشغَّل الثاني مباشرة
+sound = 'direct';
+await btn(p, 'إلغاء الاختيار').click(); await btn(p, 'كل السور').click(); await btn(p, 'الهمزة').click(); await ayah(0).click();
+await btn(p, 'كرّري').click(); await p.getByText('المرة 2 من 4').waitFor(); await btn(p, 'أوقف').click();
+sound = true;
+await btn(p, 'رجوع').click();
+// داخل الجلسة: التكرار لا يُحسب من مرات الاستماع الثلاث
+await btn(p, 'إضافة طفل').click(); await setup(p, 'نور', 8); await btn(p, 'ابدأ الرحلة').click();
+await btn(p, 'ابدأ جلسة اليوم').click(); await snap(p, 'middle-first'); await btn(p, 'ابدأ').click(); await btn(p, 'التالي').click();
+await watch(p); await ayah(2).click(); await snap(p, 'repeat-middle'); await btn(p, 'كرّر').click(); await btn(p, 'أوقف').waitFor(); await btn(p, 'كرّر').waitFor();
+assert.equal(await plays(p), 3);
+await btn(p, 'إلغاء الاختيار').click();
+assert.match(await p.locator('.count').getAttribute('aria-label'), /^0 من 3/);
+await btn(p, 'نكتفي اليوم').click(); await btn(p, 'انتهينا').click(); await btn(p, 'ولي الأمر').click();
+await btn(p, 'الإعدادات').click();
+{ const q = (await p.locator('label[for=gate]').innerText()).match(/\d+/g).map(Number); await p.locator('#gate').fill(String(q[0] * q[1])); }
+await btn(p, 'زيادة المرات').click(); await btn(p, 'زيادة المرات').click(); await p.getByText('5 مرات').waitFor(); await snap(p, 'settings-repeat'); await btn(p, 'تم').click();
+await btn(p, 'استماع وتكرار').click(); await ayah(0).click(); await p.getByText('5 مرات').waitFor(); await btn(p, 'رجوع').click();
+await btn(p, 'ليان').click();
+console.log('تكرار الآيات: الاختيار والعدد والإيقاف، وعدد ولي الأمر');
+
 // 4) بلا إنترنت، وبلا صوت
 await p.evaluate(() => navigator.serviceWorker.ready);
 await p.waitForTimeout(400);
@@ -148,7 +195,7 @@ for (const [name, age, known, tag] of [['صقر', 8, ['الناس', 'الفلق'
   await snap(p, `${tag}-home`);
   if (tag === 'older') {
     await btn(p, 'مصحفي').click(); await snap(p, 'older-mushaf');
-    await btn(p, 'الناس').click(); await btn(p, 'اسمع السورة').click(); await snap(p, 'older-surah');
+    await btn(p, 'الناس').click(); await snap(p, 'older-surah'); await p.locator('.quran [role=button]').nth(1).click(); await p.locator('.quran [role=button]').nth(2).click(); await snap(p, 'repeat-older');
     await btn(p, 'تقدمي').click(); await snap(p, 'older-mine');
   }
 }
@@ -163,7 +210,7 @@ const q = (await p.locator('label[for=gate]').innerText()).match(/\d+/g).map(Num
 await p.locator('#gate').fill(String(q[0] * q[1]));
 await btn(p, 'نزّل تلاوة جزء عمّ').click();
 await p.getByText('كلها محفوظة على الجهاز').waitFor({ timeout: 30000 });
-assert.equal(new Set([...asked].map((u) => u.match(/\/(\d+)\.mp3/)[1])).size, 564);
+assert.equal(new Set([...asked].map((u) => u.match(/\/(\d+)\.mp3/)?.[1])).size, 564);
 await snap(p, 'settings');
 await btn(p, 'احذف ريحان').click();
 await btn(p, 'احذف نهائيًا').click();
@@ -176,6 +223,7 @@ for (const [w, h, n] of [[1366, 700, 'windows'], [360, 640, 'android'], [375, 66
   await p.setViewportSize({ width: w, height: h });
   for (const kid of ['ليان', 'صقر']) {
     await btn(p, kid).click(); await p.waitForTimeout(150);
+    await btn(p, 'استماع وتكرار').click(); await p.locator('.quran [role=button]').first().click(); await snap(p, `${n}-${kid}-repeat`); await btn(p, 'رجوع').click();
     await snap(p, `${n}-${kid}-parent`);
     if (await has(btn(p, /^(ابدأ جلسة اليوم|أكمل الجلسة)$/))) await session(p, `${n}-${kid}`);
     await nextDay(p);
