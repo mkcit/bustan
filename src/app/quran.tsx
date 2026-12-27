@@ -15,13 +15,14 @@ export function usePlayer() {
 }
 
 /** عرض آيات. الآية التي تُتلى الآن تُظلَّل خلفيتها، ولا يعلو النص شيء. */
-export function Verses({ from, to, basmala = true }: { from: number; to: number; basmala?: boolean }) {
+export function Verses({ from, to, basmala = true, chosen, toggle }: { from: number; to: number; basmala?: boolean; chosen?: number[]; toggle?: (i: number) => void }) {
   const p = usePlayer();
   return (
     <div class="quran" lang="ar">
       {basmala && book.verses[from]!.a === 1 && <p class="basmala">{pack.basmala}</p>}
       <p>{book.verses.slice(from, to + 1).map((v, k) => (
-        <><span key={v.a} class={p.verse === v && p.state === 'playing' ? 'now' : ''}>{v.t}{'\u00a0'}<Mark i={from + k} /></span>{' '}</>
+        <><span key={v.a} class={`${p.verse === v && p.state === 'playing' ? 'now' : ''} ${chosen?.includes(from + k) ? 'chosen' : ''}`}
+          {...(toggle ? { role: 'button', tabIndex: 0, 'aria-pressed': !!chosen?.includes(from + k), onClick: () => toggle(from + k), onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(from + k); } } } : {})}>{v.t}{'\u00a0'}<Mark i={from + k} /></span>{' '}</>
       ))}</p>
     </div>
   );

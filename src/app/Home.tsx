@@ -1,27 +1,31 @@
 import { useState } from 'preact/hooks';
 import { juz30 as book } from '../data/content';
 import { Icon, Medal, Olive, Scene, Sprout, Star8 } from './art';
+import { player } from './audio';
 import { surahs } from './flow';
-import { Verses, usePlayer } from './quran';
+import { Listen } from './Listen';
 import { count, days, minutes, range, surahCount, treeCount } from './text';
 import { Acts, say, type View } from './ui';
 
 /** مواضع 37 شجرة في 4 صفوف، تمتلئ من الأمام إلى الخلف */
 const plots = [[8, 0.72, 392], [9, 0.6, 316], [10, 0.48, 252], [10, 0.38, 192]].flatMap(([n, k, y]) => Array.from({ length: n! }, (_, i) => ({ x: 26 + (i * 338) / (n! - 1), y: y! + ((i * 5) % 7) - 3, k: k! })));
 
-export function Home({ view, resume, start, review, parent }: { view: View; resume: boolean; start: () => void; review: () => void; parent: () => void }) {
+/** السورة التي يعمل عليها الطفل الآن */
+export function currentSurah({ plan, after }: View): number {
+  const left = plan.reviews.filter((r) => !r.grade), st = surahs(book, after);
+  return plan.next ? book.verses[plan.next.from]!.s : left[0] ? book.verses[left[0].lesson.from]!.s : (st.find((x) => x.state !== 'done') ?? st.at(-1)!).s;
+}
+
+export function Home({ view, resume, start, review, parent, listen }: { view: View; resume: boolean; start: () => void; review: () => void; parent: () => void; listen: () => void }) {
   const { kid, face, plan, after } = view;
-  const p = usePlayer();
   const [tab, setTab] = useState<'today' | 'mushaf' | 'mine'>('today');
-  const [k, setK] = useState(0);
   const st = surahs(book, after);
   const mastered = st.filter((x) => x.state === 'done').map((x) => x.s);
   const left = plan.reviews.filter((r) => !r.grade);
   const work = resume || left.length > 0 || !!plan.next;
-  const now = plan.next ? book.verses[plan.next.from]!.s : left[0] ? book.verses[left[0].lesson.from]!.s : (st.find((x) => x.state !== 'done') ?? st.at(-1)!).s;
+  const now = currentSurah(view);
   const startWord = resume ? say(kid, 'أكمل', 'أكملي') : say(kid, 'ابدأ', 'ابدئي');
   const back = <button class="toparent" onClick={parent}>ولي الأمر</button>;
-  const sounding = p.state === 'playing' || p.state === 'loading';
   const rest = plan.kind === 'rest' ? 'اليوم راحة' : 'انتهى درس اليوم';
 
   if (face === 'young') {
@@ -45,12 +49,12 @@ export function Home({ view, resume, start, review, parent }: { view: View; resu
         </Scene>
         <h1>أهلًا يا {kid.name}</h1>{back}
         {work ? <button class="round" onClick={start}><Icon n="play" size={56} /><span>{startWord}</span></button> : <p class="over">{rest}</p>}
+        <button class="small-round" onClick={listen}><Icon n="sound" size={34} /><span>{say(kid, 'اسمع', 'اسمعي')}</span></button>
       </div>
     );
   }
 
   if (face === 'middle') {
-    const fav = mastered.length ? mastered[k % mastered.length]! : null;
     return (
       <div class="home middle">
         <Scene align="xMidYMin">
@@ -69,7 +73,7 @@ export function Home({ view, resume, start, review, parent }: { view: View; resu
             : left.length ? <><small>اليوم</small><b>مراجعة</b><span>{count(left.length, 'درس واحد', 'درسان', 'دروس', 'درسًا')}</span></> : <b>{rest}</b>}</div></div>
         <Acts face="middle" main={{ label: startWord, icon: 'go', onClick: start, disabled: !work }} extra={[
           { label: left.length ? `راجع (${left.length})` : 'لا مراجعة', icon: 'again', onClick: review, disabled: !left.length },
-          { label: sounding ? 'أوقف' : fav ? `اسمع ${book.surahName[fav]}` : 'سورة أسمعها', icon: sounding ? 'stop' : 'sound', disabled: !fav, onClick: () => { if (sounding) return p.stop(); void p.play(book.verses.filter((v) => v.s === fav)).then((ok) => ok && setK(k + 1)); } }]} />
+          { label: say(kid, 'اسمع وكرّر', 'اسمعي وكرّري'), icon: 'sound', onClick: listen }]} />
       </div>
     );
   }
@@ -87,7 +91,7 @@ export function Home({ view, resume, start, review, parent }: { view: View; resu
           return <g key={s}><Star8 fill={fill} x={x} y={y} k={0.47} /><text x={x} y={y + 4.5} text-anchor="middle" font-size="12.5" font-weight="600" fill={at || state === 'done' ? '#12343B' : '#fff'}>{s}</text></g>;
         })}</svg>
       </header>
-      <main>
+      <main class={tab}>
         {tab === 'today' && <>
           <h2>جدول اليوم <span>{plan.kind === 'rest' ? '' : minutes(left.reduce((n, r) => n + r.minutes, 0) + (plan.next?.minutes ?? 0))}</span></h2>
           {!work && <p class="empty">{rest}. {plan.kind === 'rest' ? '' : 'نلتقي في الموعد القادم.'}</p>}
@@ -96,7 +100,7 @@ export function Home({ view, resume, start, review, parent }: { view: View; resu
             {plan.next && <li class="new"><b>{range(book, plan.next.from, plan.next.to)}</b><small>{left.length ? 'درس جديد، بعد المراجعة' : 'درس جديد'}</small></li>}
           </ul>
         </>}
-        {tab === 'mushaf' && <Mushaf view={view} />}
+        {tab === 'mushaf' && <Listen view={view} now={now} />}
         {tab === 'mine' && <>
           <h2>تقدمي</h2>
           <dl class="stats">
@@ -106,7 +110,7 @@ export function Home({ view, resume, start, review, parent }: { view: View; resu
         </>}
       </main>
       {tab === 'today' && <div class="acts pad"><button class="main" disabled={!work} onClick={start}><span>{startWord}</span><Icon n="go" size={26} w={3.2} /></button></div>}
-      <nav aria-label="الأقسام">{([['today', 'اليوم'], ['mushaf', 'مصحفي'], ['mine', 'تقدمي']] as const).map(([t, n]) => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => { p.stop(); setTab(t); }}>{n}</button>)}</nav>
+      <nav aria-label="الأقسام">{([['today', 'اليوم'], ['mushaf', 'مصحفي'], ['mine', 'تقدمي']] as const).map(([t, n]) => <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => { player.stop(); setTab(t); }}>{n}</button>)}</nav>
     </div>
   );
 }
@@ -115,21 +119,3 @@ function Tag({ x, y, s, big }: { x: number; y: number; s: number; big?: boolean 
   return <g><rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={h / 2} fill={big ? '#12343B' : '#fff'} /><text x={x} y={y + (big ? 9 : 6)} text-anchor="middle" font-size={big ? 26 : 18} font-weight="800" fill={big ? '#fff' : '#12343B'}>{t}</text></g>;
 }
 
-/** ما حفظه الطفل، يقرؤه ويسمعه */
-function Mushaf({ view }: { view: View }) {
-  const p = usePlayer();
-  const have = [...new Set([...view.after.lessons.values()].map((l) => book.verses[l.from]!.s))].sort((a, b) => b - a);
-  const [s, setS] = useState<number | null>(null);
-  const sounding = p.state === 'playing' || p.state === 'loading';
-  if (!have.length) return <><h2>مصحفي</h2><p class="empty">تظهر هنا كل سورة بعد أول درس منها.</p></>;
-  if (s === null) return <><h2>مصحفي</h2><div class="chips">{have.map((x) => <button key={x} onClick={() => setS(x)}>{book.surahName[x]}</button>)}</div></>;
-  const from = book.verses.findIndex((v) => v.s === s), n = book.verses.filter((v) => v.s === s).length;
-  return (
-    <>
-      <h2>سورة {book.surahName[s]} <button class="link" onClick={() => { p.stop(); setS(null); }}>كل السور</button></h2>
-      <button class="soft" onClick={() => (sounding ? p.stop() : void p.play(book.verses.slice(from, from + n)))}><Icon n={sounding ? 'stop' : 'sound'} size={22} />{sounding ? 'أوقف' : 'اسمع السورة'}</button>
-      {p.state === 'failed' && <p class="tip">الصوت غير متاح الآن.</p>}
-      <Verses from={from} to={from + n - 1} />
-    </>
-  );
-}

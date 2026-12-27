@@ -5,6 +5,7 @@ import { Face as Mood, Icon, Medal, Olive, Scene } from './art';
 import { Count, Listener, SelfReview, type Heard } from './Listener';
 import { advance, chunks, enough, gather, joint, praise, selfReviews, surahs, type Session } from './flow';
 import { Hidden, Verses, hiddenWords, usePlayer } from './quran';
+import { RepeatBar, useRepeat } from './repeat';
 import { range } from './text';
 import { Acts, Steps, Undo, say, type Act, type NewEvent, type View } from './ui';
 
@@ -20,6 +21,7 @@ export function SessionScreen({ view, sess, setSess, add, done, busy }: {
   const p = usePlayer();
   const [heard, setHeard] = useState(false);
   const { step, part, count, lesson } = sess;
+  const r = useRepeat(kid, `${step}.${part}.${lesson?.from}`);
   useEffect(() => { setHeard(false); p.stop(); }, [step, part]);
   useEffect(() => () => p.stop(), []);
   useEffect(() => { document.querySelector('.verse')?.scrollTo(0, 0); }, [step, part, plan.reviews.filter((r) => r.grade).length]);
@@ -129,11 +131,13 @@ export function SessionScreen({ view, sess, setSess, add, done, busy }: {
         {failed && <p class="tip" role="alert">الصوت غير متاح الآن. {say(kid, 'يقرأ الكبير، والطفل يردد.', 'يقرأ الكبير، والطفلة تردد.')}</p>}
         <section class="card verse">
           <p class="where">{range(book, a, b)}</p>
-          <Verses from={a} to={b} basmala={step !== 'join'} />
+          <Verses from={a} to={b} basmala={step !== 'join'} chosen={r.chosen} toggle={r.toggle} />
+          {!r.active && <p class="tap">{say(kid, 'المس آية لتكررها', 'المسي آية لتكرريها')}</p>}
         </section>
-        {(step === 'listen' || step === 'repeat') && <Count n={count} label={step === 'listen' ? 'مرات الاستماع' : 'قراءات صحيحة متتالية'} />}
-        {step === 'gather' && <ol class="stages">{sets.map(([x, y], i) => <li key={i} class={i < part ? 'past' : i === part ? 'at' : ''}>{short(x, y)}</li>)}</ol>}
-        <Acts face={face} main={main} extra={face === 'young' && main.icon === 'sound' ? [moon] : [...(step === 'listen' && count < 3 ? [] : [sound]), ...(step === 'repeat' && count > 0 && face !== 'young' ? [{ label: 'نعيد العدّ', icon: 'again' as const, onClick: () => setSess({ ...sess, count: 0 }) }] : []), moon]} />
+        {r.active && <RepeatBar r={r} />}
+        {!r.active && (step === 'listen' || step === 'repeat') && <Count n={count} label={step === 'listen' ? 'مرات الاستماع' : 'قراءات صحيحة متتالية'} />}
+        {!r.active && step === 'gather' && <ol class="stages">{sets.map(([x, y], i) => <li key={i} class={i < part ? 'past' : i === part ? 'at' : ''}>{short(x, y)}</li>)}</ol>}
+        <Acts face={face} main={r.active ? r.main : main} extra={r.active ? [r.cancel] : face === 'young' && main.icon === 'sound' ? [moon] : [...(step === 'listen' && count < 3 ? [] : [sound]), ...(step === 'repeat' && count > 0 && face !== 'young' ? [{ label: 'نعيد العدّ', icon: 'again' as const, onClick: () => setSess({ ...sess, count: 0 }) }] : []), moon]} />
       </div>
     </div>
   );

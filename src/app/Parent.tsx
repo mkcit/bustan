@@ -3,15 +3,16 @@ import { juz30 as book } from '../data/content';
 import { dateOf, dayKind, live, weekday, weekNo, type AppEvent, type Child, type DayKind, type Face } from '../engine';
 import { cachedCount, download, reciter } from './audio';
 import { Icon } from './art';
+import { maxTimes, timesWord } from './repeat';
 import { Note, say, type NewEvent, type View } from './ui';
 import { count, gradeName, kindName, kindOf, minutes, range, whyNoNew, whyReview } from './text';
 
 const dayNames = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
 const kindWord: Record<DayKind, string> = { new: 'جديد', review: 'مراجعة', recite: 'تسميع', rest: 'راحة', holiday: 'إجازة' };
 
-export function Parent({ kids, view, resume, pick, addKid, go, add, settings, persistent }: {
+export function Parent({ kids, view, resume, pick, addKid, go, add, settings, listen, persistent }: {
   kids: Child[]; view: View; resume: boolean; persistent: boolean;
-  pick: (id: string) => void; addKid: () => void; go: () => void; add: (e: NewEvent) => Promise<unknown>; settings: () => void;
+  pick: (id: string) => void; addKid: () => void; go: () => void; add: (e: NewEvent) => Promise<unknown>; settings: () => void; listen: () => void;
 }) {
   const { kid, plan, events, day } = view;
   const today = live(events).filter((e) => e.day === day);
@@ -47,6 +48,7 @@ export function Parent({ kids, view, resume, pick, addKid, go, add, settings, pe
         <aside>
           <div class="week" role="img" aria-label="أسبوع الخطة">{Array.from({ length: 7 }, (_, i) => start + i).map((d) => { const k = dayKind(kid, d); return <div key={d} class={`${d === day ? 'at' : ''} ${k === 'new' ? '' : 'calm'}`}><b>{dayNames[weekday(d)]}</b><small>{kindWord[k]}</small></div>; })}</div>
           <button class="main" onClick={go}><span>{resume ? 'أكمل الجلسة' : work ? 'ابدأ جلسة اليوم' : `شاشة ${kid.name}`}</span><Icon n="go" size={26} w={3.2} /></button>
+          <button class="outline" onClick={listen}>استماع وتكرار</button>
           {plan.kind === 'new' && <button class="outline" aria-pressed={isLight} onClick={() => void add({ type: 'light', on: !isLight })}>{isLight ? 'إلغاء اليوم الخفيف' : 'اجعله يومًا خفيفًا'}</button>}
           <p class="small">نص الآيات مطابق لثلاث نسخ إلكترونية، ولم يراجعه مقرئ مجاز بعد. ليكن المصحف بين يديك.</p>
         </aside>
@@ -84,7 +86,7 @@ export function Setup({ first, onDone, cancel, draft, keep }: { first: boolean; 
 
 const faces: [Face, string, string][] = [['young', 'الكبير يمسك الجهاز', 'خريطة وزر كبير واحد. تناسب 5 إلى 6 سنوات.'], ['middle', 'الطفل، وكبير قريب منه', 'بستان، وكلمات قليلة. تناسب 7 إلى 9.'], ['older', 'الطفل وحده غالبًا', 'مصحف وجدول، ويراجع البعيد بنفسه. تناسب 10 إلى 13.']];
 export function Settings({ view, save, remove, back }: { view: View; save: (c: Child) => void; remove: () => void; back: () => void }) {
-  const { kid, face } = view;
+  const { kid, face } = view, times = kid.repeat ?? 3;
   const [q] = useState(() => [12 + Math.floor(Math.random() * 8), 6 + Math.floor(Math.random() * 4)] as const);
   const [answer, setAnswer] = useState('');
   const [sure, setSure] = useState(false);
@@ -108,6 +110,9 @@ export function Settings({ view, save, remove, back }: { view: View; save: (c: C
       <h1>إعدادات {kid.name}</h1>
       <h2>من يمسك الجهاز؟</h2>
       <div class="opts" role="group">{faces.map(([f, t, d]) => <button key={f} aria-pressed={face === f} onClick={() => save({ ...kid, face: f })}><b>{t}</b><small>{d}</small></button>)}</div>
+      <h2>تكرار الآيات المختارة</h2>
+      <p class="sub">العدد الذي يبدأ به الطفل، ويمكنه تغييره وقت الاستماع.</p>
+      <div class="year"><button aria-label="زيادة المرات" disabled={times >= maxTimes} onClick={() => save({ ...kid, repeat: times + 1 })}>+</button><p><b>{timesWord(times)}</b></p><button aria-label="تقليل المرات" disabled={times <= 1} onClick={() => save({ ...kid, repeat: times - 1 })}>−</button></div>
       <h2>صوت القارئ</h2>
       <p class="sub">{reciter}. {have === 564 ? 'تلاوة جزء عمّ كلها محفوظة على الجهاز.' : have === null ? '' : `المحفوظ على الجهاز ${have} من 564 آية. نزّل الباقي مرة واحدة، فيعمل بلا إنترنت.`}</p>
       {have !== null && have < 564 && (run ? <><progress max={564} value={have} /><button class="outline" onClick={() => run.abort()}>أوقف التنزيل</button></> : <button class="outline" onClick={() => void all()}>نزّل تلاوة جزء عمّ</button>)}

@@ -14,15 +14,17 @@ import { juz30 as book } from '../data/content';
 import { openLog, type Log } from '../store/log';
 import { download } from './audio';
 import { begin, faceOf, type Session } from './flow';
-import { Home } from './Home';
+import { Home, currentSurah } from './Home';
+import { Listen } from './Listen';
 import { Parent, Settings, Setup } from './Parent';
 import { SessionScreen } from './Session';
 import { Note, type NewEvent, type View } from './ui';
 
 const uid = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+/** البادئة لازمة: تطبيقات أخرى على النطاق نفسه تشترك في هذا التخزين */
 const pref = {
-  get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* متصفح يمنع التخزين */ } },
+  get(k: string) { try { return localStorage.getItem(`bustan.${k}`); } catch { return null; } },
+  set(k: string, v: string) { try { localStorage.setItem(`bustan.${k}`, v); } catch { /* متصفح يمنع التخزين */ } },
 };
 const device = (() => { const d = pref.get('device') ?? uid(); pref.set('device', d); return d; })();
 /** وضع التجربة: قاعدة بيانات منفصلة وزر «اليوم التالي»، فلا يمس سجل الطفل الحقيقي */
@@ -41,7 +43,8 @@ function App({ log }: { log: Log }) {
   const [id, setId] = useState<string | null>(null);
   const [events, setEvents] = useState<AppEvent[]>([]);
   const [sess, setSessState] = useState<Session | null>(null);
-  const [screen, setScreen] = useState<'parent' | 'home' | 'session' | 'setup' | 'settings'>('parent');
+  const [screen, setScreen] = useState<'parent' | 'home' | 'session' | 'setup' | 'settings' | 'listen'>('parent');
+  const [from, setFrom] = useState<'parent' | 'home'>('home');
   const [shift, setShift] = useState(0);
   const [now, setNow] = useState(() => dayOf(new Date()));
   const [error, setError] = useState('');
@@ -73,7 +76,7 @@ function App({ log }: { log: Log }) {
 
   // الشاشة لا تنطفئ أثناء الجلسة
   useEffect(() => {
-    if (screen !== 'session') return;
+    if (screen !== 'session' && screen !== 'listen') return;
     let lock: { release(): Promise<void> } | undefined, over = false;
     const ask = () => void (navigator as { wakeLock?: { request(t: string): Promise<typeof lock> } }).wakeLock?.request('screen').then((l) => { if (over) void l?.release(); else lock = l; }).catch(() => undefined);
     ask();
@@ -127,12 +130,14 @@ function App({ log }: { log: Log }) {
   );
 
   const start = (only = false) => { if (!sess || only) setSess(begin(kid, day, view.plan, Date.now(), only)); setScreen('session'); };
+  const listen = (f: 'parent' | 'home') => () => { setFrom(f); setScreen('listen'); };
   const body = screen === 'session' && sess
     ? <SessionScreen view={view} sess={sess} setSess={setSess} busy={busy.current} add={(e) => add(kid, events, [e])} done={() => { setSessState(null); void log.saveDraft(kid.id, null); setScreen('home'); }} />
-    : screen === 'home' ? <Home view={view} resume={!!sess} start={() => start()} review={() => start(true)} parent={() => setScreen('parent')} />
+    : screen === 'home' ? <Home view={view} resume={!!sess} start={() => start()} review={() => start(true)} listen={listen('home')} parent={() => setScreen('parent')} />
+    : screen === 'listen' ? <Listen view={view} now={currentSurah(view)} back={() => setScreen(from)} />
     : screen === 'settings' ? <Settings view={view} back={() => setScreen('parent')} save={(c) => { void log.saveChild(c).then(() => setKids(kids.map((k) => (k.id === c.id ? c : k)))); }}
         remove={() => { void log.removeChild(kid.id).then(() => open(kids.filter((k) => k.id !== kid.id), kids.find((k) => k.id !== kid.id)?.id)); }} />
-    : <Parent kids={kids} view={view} resume={!!sess} persistent={log.persistent} pick={(k) => void open(kids, k)} addKid={() => setScreen('setup')} go={() => setScreen('home')} settings={() => setScreen('settings')} add={(e) => add(kid, events, [e])} />;
+    : <Parent kids={kids} view={view} resume={!!sess} persistent={log.persistent} pick={(k) => void open(kids, k)} addKid={() => setScreen('setup')} go={() => setScreen('home')} settings={() => setScreen('settings')} listen={listen('parent')} add={(e) => add(kid, events, [e])} />;
   return (
     <>
       {alert}{body}

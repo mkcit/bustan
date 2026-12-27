@@ -1,10 +1,9 @@
 import type { Verse } from '../engine';
 
-/** الشيخ مشاري العفاسي، آية آية، من شبكة alquran.cloud. البديل الثاني لو تعذر الأول. */
-const sources = [
-  (n: number, _v: Verse) => `https://cdn.islamic.network/quran/audio/64/ar.alafasy/${n}.mp3`,
-  (_n: number, v: Verse) => `https://everyayah.com/data/Alafasy_64kbps/${String(v.s).padStart(3, '0')}${String(v.a).padStart(3, '0')}.mp3`,
-];
+/** الشيخ مشاري العفاسي، آية آية. هذا المصدر يسمح بحفظ الملف على الجهاز. */
+const file = (v: Verse) => `https://everyayah.com/data/Alafasy_64kbps/${String(v.s).padStart(3, '0')}${String(v.a).padStart(3, '0')}.mp3`;
+/** التسجيل نفسه من مصدر ثانٍ. يُشغَّل مباشرة ولا يسمح بالحفظ، فهو للطوارئ وقت الاتصال. */
+const live = (v: Verse) => `https://cdn.islamic.network/quran/audio/64/ar.alafasy/${ayahNumber(v)}.mp3`;
 export const reciter = 'مشاري العفاسي';
 const cacheName = 'talawa-alafasy-64';
 const ayahsBefore: Record<number, number> = {};
@@ -16,23 +15,23 @@ const ayahsBefore: Record<number, number> = {};
 }
 export const ayahNumber = (v: Verse) => ayahsBefore[v.s]! + v.a;
 
-const key = (v: Verse) => sources[0]!(ayahNumber(v), v);
 const store = async () => { try { return await caches.open(cacheName); } catch { return null; } };
 
 /** يعيد الملف من الجهاز، أو ينزّله ويحفظه. null إن تعذر الاثنان. */
 async function load(v: Verse): Promise<Blob | null> {
   const c = await store();
-  const hit = await c?.match(key(v)).catch(() => undefined);
+  const hit = await c?.match(file(v)).catch(() => undefined);
   if (hit) return hit.blob();
-  for (const src of sources) {
+  // محاولتان: الشبكة الضعيفة قد تقطع الأولى
+  for (let i = 0; i < 2; i++) {
     try {
-      const r = await fetch(src(ayahNumber(v), v), { signal: AbortSignal.timeout(15000) });
+      const r = await fetch(file(v), { signal: AbortSignal.timeout(15000) });
       if (!r.ok) continue;
       const b = await r.blob();
       if (b.size < 500) continue;
-      await c?.put(key(v), new Response(b, { headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(b.size) } })).catch(() => undefined);
+      await c?.put(file(v), new Response(b, { headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(b.size) } })).catch(() => undefined);
       return b;
-    } catch { /* نجرب المصدر التالي */ }
+    } catch { /* نعيد مرة */ }
   }
   return null;
 }
@@ -41,7 +40,7 @@ export async function cachedCount(verses: Verse[]): Promise<number> {
   const c = await store();
   if (!c) return 0;
   const have = new Set((await c.keys()).map((r) => r.url));
-  return verses.filter((v) => have.has(key(v))).length;
+  return verses.filter((v) => have.has(file(v))).length;
 }
 
 /** ينزّل ما ينقص، أربعة ملفات معًا. يتوقف بعد 6 إخفاقات متتالية، أي عند انقطاع الشبكة. */
@@ -67,23 +66,36 @@ class Player {
   state: Sound = 'idle';
   /** الآية التي تُتلى الآن */
   verse: Verse | null = null;
+  /** المرة الجارية، وعدد المرات المطلوب */
+  round = 0;
+  rounds = 1;
   private subs = new Set<() => void>();
   subscribe(f: () => void) { this.subs.add(f); return () => { this.subs.delete(f); }; }
   private set(s: Sound, v: Verse | null = null) { this.state = s; this.verse = v; this.subs.forEach((f) => f()); }
 
-  /** يُستدعى مباشرة من داخل اللمسة. يعيد true إن اكتملت التلاوة. */
-  async play(verses: Verse[]): Promise<boolean> {
+  /** يُستدعى مباشرة من داخل اللمسة. يتلو الآيات بترتيبها، ثم يعيدها كلها حتى يتم العدد. يعيد true إن اكتمل. */
+  async play(verses: Verse[], times = 1): Promise<boolean> {
     const run = ++this.run;
+    this.abort();
+    this.round = 1;
+    this.rounds = times;
     const el = (this.el ??= new Audio());
     el.pause();
     el.src = silent;
     void el.play().catch(() => undefined);
     this.set('loading', verses[0]);
     const files = verses.map(load);
-    for (let i = 0; i < verses.length; i++) {
+    for (let k = 0; k < verses.length * times; k++) {
+      const i = k % verses.length;
+      // سكتة قصيرة بين مرة وأخرى
+      if (i === 0 && k > 0) {
+        await new Promise((ok) => setTimeout(ok, 700));
+        if (run !== this.run) return false;
+        this.round++;
+      }
       const blob = await files[i];
       if (run !== this.run) return false;
-      const url = blob ? URL.createObjectURL(blob) : sources[0]!(ayahNumber(verses[i]!), verses[i]!);
+      const url = blob ? URL.createObjectURL(blob) : live(verses[i]!);
       // الشبكة قد تسمح بالتشغيل المباشر ولو منعت الحفظ
       const ok = await this.one(el, url, verses[i]!, run);
       if (blob) URL.revokeObjectURL(url);
